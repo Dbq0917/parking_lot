@@ -30,6 +30,15 @@ pub mod deadlock;
 #[cfg(not(feature = "deadlock_detection"))]
 mod deadlock;
 
+#[cfg(feature = "hang_detection")]
+pub mod hang;
+
+#[cfg(feature = "hang_detection")]
+pub use self::hang::{
+    check_hangs, check_hangs_after, check_hangs_with_config, current_os_thread_id, HangConfig,
+    HangFrame, HangMonitor, HangReport, HangThread,
+};
+
 // Deadlock detection records lock ownership per thread, so guards cannot be
 // sent to another thread while it is enabled.
 #[cfg(all(feature = "send_guard", feature = "deadlock_detection"))]

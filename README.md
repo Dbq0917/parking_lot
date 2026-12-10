@@ -57,6 +57,14 @@ Notable features of the primitives provided by this library include:
     supported.
 16. Lock guards can be sent to other threads when the `send_guard` feature is
     enabled.
+17. A non-destructive hang watchdog, enabled with the `hang_detection`
+    feature. It periodically snapshots every thread in the process, reports the
+    stalled thread IDs and their resolved blocking functions within seconds,
+    keeps reporting the same incident on every scan, and covers parking-lot
+    locks, `std::sync` locks (both ultimately wait on futexes), and timed
+    waits. Unlike `deadlock_detection`, it never removes threads from parking
+    queues or parks them permanently, and it can be combined with
+    `send_guard`.
 
 ## The parking lot
 
@@ -108,6 +116,56 @@ To allow sending `MutexGuard`s and `RwLock*Guard`s to other threads, enable the
 
 Note that the `deadlock_detection` and `send_guard` features are incompatible
 and cannot be used together.
+
+### Hang watchdog (`hang_detection`)
+
+The experimental `deadlock_detection` checker builds a wait-for graph over
+resources tracked by parking-lot and reports each deadlocked component once,
+after removing its threads from the parking queues to capture backtraces. It
+also excludes waits with a deadline and cannot see locks from other facilities
+such as `std::sync::Mutex`.
+
+The optional `hang_detection` feature provides a separate, non-destructive
+watchdog for operational hang triage. It discovers stalled threads through
+`/proc/self/task` (wait channel and syscall number), cooperatively samples
+their user-space stacks with a dedicated signal, and resolves function names on
+the scanner thread. Scans are read-only and can run forever, so the same hang
+is reported repeatedly with a stable incident key.
+
+```toml
+[dependencies]
+parking_lot = { version = "0.13", features = ["hang_detection", "send_guard"] }
+```
+
+```rust,no_run
+use parking_lot::hang::{HangConfig, HangMonitor};
+use std::time::Duration;
+
+let _monitor = HangMonitor::spawn(
+    HangConfig {
+        poll_interval: Duration::from_millis(250),
+        stall_threshold: Duration::from_millis(1_000),
+        report_interval: Duration::from_secs(1),
+        capture_backtraces: true,
+    },
+    |report, occurrence| {
+        eprintln!("hang report #{occurrence}: {report}");
+    },
+);
+```
+
+Call `parking_lot::hang::check_hangs()` for a one-shot scan, or
+`check_hangs_after(threshold)` to only include threads that have stayed in the
+same wait state for at least `threshold`.
+
+The three required forms (a parking-lot AB-BA cycle, a parking-lot/
+`std::sync::Mutex` cross-facility cycle, and 30-second timed waits) are
+exercised end-to-end by `src/bin/hang_watch_demo.rs` and
+`tests/hang_detection.rs`. Run the complete acceptance check with:
+
+```sh
+bash ci/verify_hang_detection.sh
+```
 
 The core parking lot API is provided by the `parking_lot_core` crate. It is
 separate from the synchronization primitives in the `parking_lot` crate so that
